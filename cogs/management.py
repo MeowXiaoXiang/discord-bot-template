@@ -220,7 +220,12 @@ class ManagementCommand(commands.Cog):
         )
         embed.add_field(
             name="WebSocket",
-            value="已連接" if not self.bot.is_ws_ratelimited() else "受限",
+            value="已關閉" if self.bot.is_closed() else "已就緒" if self.bot.is_ready() else "尚未就緒",
+            inline=True,
+        )
+        embed.add_field(
+            name="Gateway 限流",
+            value="受限" if self.bot.is_ws_ratelimited() else "未受限",
             inline=True,
         )
 

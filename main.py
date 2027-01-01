@@ -16,47 +16,54 @@ BASE_DIR = Path(__file__).resolve().parent
 BOT_VERSION = "v1.1"
 EMBED_DESCRIPTION_LIMIT = 4096
 EMBED_FIELD_LIMIT = 1024
+EMBED_TOTAL_LIMIT = 6000
 
 
 class CustomHelpCommand(commands.HelpCommand):
     async def send_bot_help(self, mapping) -> None:
-        embed = discord.Embed(
+        base_embed = discord.Embed(
             title="指令總覽",
             description="以下是目前可用的指令列表",
             color=discord.Color.blue(),
         )
+        base_embed.set_footer(
+            text=_truncate(f"輸入 {self.context.clean_prefix}help 指令名稱 查看詳細說明", 2048)
+        )
+        if self.context.me is not None:
+            base_embed.set_author(
+                name=_truncate(self.context.me.name, 256),
+                icon_url=self.context.me.display_avatar.url,
+            )
+        embed = base_embed.copy()
         for cog, commands_list in mapping.items():
             filtered = await self.filter_commands(commands_list, sort=True)
             if not filtered:
                 continue
 
-            name = cog.qualified_name if cog else "未分類"
-            value = "\n".join(
-                f"`{self.context.clean_prefix}{command.name}` - {command.short_doc}"
-                for command in filtered
-            )
-            embed.add_field(name=name, value=value[:EMBED_FIELD_LIMIT], inline=False)
-
-        embed.set_footer(
-            text=f"輸入 {self.context.clean_prefix}help 指令名稱 查看詳細說明"
-        )
-        if self.context.me is not None:
-            embed.set_author(
-                name=self.context.me.name,
-                icon_url=self.context.me.display_avatar.url,
-            )
+            name = _truncate(cog.qualified_name if cog else "未分類", 256)
+            paginator = commands.Paginator(prefix="", suffix="", max_size=EMBED_FIELD_LIMIT)
+            for command in filtered:
+                paginator.add_line(_truncate(
+                    f"`{self.context.clean_prefix}{command.name}` - {command.short_doc}",
+                    EMBED_FIELD_LIMIT - 2,
+                ))
+            for value in paginator.pages:
+                if len(embed.fields) == 25 or len(embed) + len(name) + len(value) > EMBED_TOTAL_LIMIT:
+                    await self.get_destination().send(embed=embed)
+                    embed = base_embed.copy()
+                embed.add_field(name=name, value=value, inline=False)
         await self.get_destination().send(embed=embed)
 
     async def send_command_help(self, command) -> None:
         embed = discord.Embed(
-            title=f"指令說明：{command.name}",
-            description=command.help or "（沒有詳細說明）",
+            title=_truncate(f"指令說明：{command.name}", 256),
+            description=_truncate(command.help or "（沒有詳細說明）", EMBED_DESCRIPTION_LIMIT),
             color=discord.Color.green(),
         )
         if command.usage:
             embed.add_field(
                 name="用法",
-                value=f"`{self.context.clean_prefix}{command.name} {command.usage}`",
+                value=_truncate(f"`{self.context.clean_prefix}{command.name} {command.usage}`", EMBED_FIELD_LIMIT),
                 inline=False,
             )
         await self.get_destination().send(embed=embed)
@@ -156,6 +163,7 @@ class DiscordBot(commands.Bot):
                 logger.opt(exception=error).error(
                     f"[初始化] Extension 載入失敗: {extension_name}"
                 )
+                raise
 
         logger.info("[初始化] Extension 載入完畢")
         logger.info("[初始化] 同步斜線指令")
@@ -171,6 +179,8 @@ bot = DiscordBot()
 
 
 def _truncate(value: object, limit: int) -> str:
+    if limit <= 0:
+        return ""
     text = str(value) if value is not None else "（無）"
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
@@ -209,6 +219,10 @@ async def _get_maintainer() -> discord.User | None:
 
 
 async def _send_error_to_maintainer(embed: discord.Embed) -> None:
+    # Reserve space for every other field before truncating the description.
+    description = embed.description or ""
+    budget = EMBED_TOTAL_LIMIT - (len(embed) - len(description))
+    embed.description = _truncate(description, min(EMBED_DESCRIPTION_LIMIT, budget)) or None
     maintainer = await _get_maintainer()
     if maintainer is None:
         return
@@ -224,10 +238,15 @@ async def on_command_error(
     ctx: commands.Context,
     error: commands.CommandError,
 ) -> None:
+    if ctx.command is not None and ctx.command.has_error_handler():
+        return
+    if ctx.cog is not None and ctx.cog.has_error_handler():
+        return
     if isinstance(error, commands.CommandNotFound):
         return
     if isinstance(error, (commands.UserInputError, commands.CheckFailure)):
         logger.warning(f"[前綴指令] 使用者輸入或權限錯誤: {error}")
+        await _reply_to_prefix_error(ctx, _truncate(error, 1800))
         return
 
     actual_error = error.original if isinstance(error, commands.CommandInvokeError) else error
@@ -236,6 +255,8 @@ async def on_command_error(
         f"{channel_description}/{ctx.author.name}({ctx.author.id}):{actual_error}\n"
         f"{_format_exception(actual_error)}"
     )
+
+    await _reply_to_prefix_error(ctx, "執行指令時發生錯誤，請聯絡維護者。")
 
     embed = discord.Embed(
         title="前綴指令錯誤",
@@ -264,9 +285,13 @@ async def on_app_command_error(
     interaction: discord.Interaction,
     error: app_commands.AppCommandError,
 ) -> None:
+    command = interaction.command
+    # Match CommandTree's default handler, including group and Cog handlers.
+    if command is not None and command._has_any_error_handlers():
+        return
     if isinstance(error, (app_commands.CheckFailure, app_commands.TransformerError)):
         logger.warning(f"[斜線指令] 使用者輸入或權限錯誤: {error}")
-        await _reply_to_interaction_error(interaction, str(error))
+        await _reply_to_interaction_error(interaction, _truncate(error, 1800))
         return
 
     actual_error = (
@@ -304,6 +329,13 @@ async def on_app_command_error(
     await _send_error_to_maintainer(embed)
 
 
+async def _reply_to_prefix_error(ctx: commands.Context, message: str) -> None:
+    try:
+        await ctx.send(message, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException as error:
+        logger.warning(f"[錯誤回報] 無法回覆前綴指令: {error}")
+
+
 async def _reply_to_interaction_error(
     interaction: discord.Interaction, message: str
 ) -> None:
@@ -320,13 +352,14 @@ def set_logger() -> None:
     logger.remove()
     debug_mode = os.getenv("DEBUG", "false").strip().lower() in ("true", "1", "yes")
 
-    logger.add(sys.stdout, level="DEBUG" if debug_mode else "INFO", colorize=True)
+    logger.add(sys.stdout, level="DEBUG" if debug_mode else "INFO", colorize=True, diagnose=False)
     logger.add(
         BASE_DIR / "logs" / "system.log",
         rotation="7 days",
         retention="30 days",
         compression="zip",
         encoding="UTF-8",
+        diagnose=False,
         level="INFO",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
     )

@@ -6,6 +6,20 @@
 
 以 [`discord.py`](https://github.com/Rapptz/discord.py) 建立的 Discord Bot 基礎模板，內含 Cog 載入、前綴與斜線指令、管理指令、錯誤回報及日誌輪替。
 
+> **停止維護，僅供參考。** 本專案完成最後一輪問題修正後不再主動更新依賴或擴充功能。GitHub repository 的封存狀態另由擁有者設定；本說明不代表已執行遠端封存。重新使用前，請自行確認依賴、Discord API 與部署環境。
+
+## 收尾範圍與已知限制
+
+- 任一 Cog 載入失敗會中止啟動，不以不完整的指令清單同步 Discord。
+- Loguru 的兩個輸出均關閉變數診斷；前綴指令錯誤提供回覆，局部錯誤處理器優先。斜線指令沿用鎖定版本的框架判斷方法以辨識局部處理器，升級 discord.py 時須重驗。
+- Help 分頁遵守欄位與整體長度限制；單行過長的簡短說明會截斷。維護者回報預留其他欄位的字數後截斷例外描述。
+- 啟動及模組操作仍同步全域指令，沒有區分測試／正式環境；請使用獨立測試 application。
+- 保留熱重載與程式自我重啟範例；加入背景工作或外部資源後，須自行補齊卸載與關閉流程。
+- 保留前綴／hybrid 範例，因此需要 Message Content Intent；純斜線指令專案可移除。
+- 維護者 DM 仍可能包含原始訊息或指令參數，沒有去敏或通知節流。discord.py 的標準 logging 尚未整合至 Loguru 檔案，DEBUG 只控制模板本身的主控台日誌。
+- 本機離線驗證環境與結果見下方「驗證」。未以真實 Discord 登入、發送或同步指令驗證。
+- CI 僅保留 `workflow_dispatch` 手動驗證，不因 push／pull request 自動執行；已移除 Dependabot 定期版本更新設定。GitHub 設定頁的安全性掃描／警示屬於獨立設定，本次未變更。
+
 ## 功能
 
 - 使用 Cog 拆分功能模組，啟動時自動載入 `cogs/` 下的模組。
@@ -143,6 +157,8 @@ docker run -d \
 日誌預設寫入容器內的 `/app/logs/system.log`。需要保留日誌時，可額外掛載 volume。
 
 ## 驗證
+
+最後本機驗證：2027-01-02，Windows、Python 3.15.3、discord.py 2.7.1、Loguru 0.8.0、python-dotenv 1.2.5；隔離環境安裝本專案 requirements.txt，21 項離線 unittest 與 pip check 通過。原 `.venv` 的 Python 3.14 路徑已失效，因此本輪未重驗 Python 3.14、Docker 或遠端 CI；Docker／CI 的 Python 3.14 設定維持原樣。測試不會登入 Discord。
 
 ```bash
 python -m unittest discover -s tests -v
